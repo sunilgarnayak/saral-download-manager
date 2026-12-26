@@ -18,12 +18,12 @@ assert.match(bg, /['"]x-saral['"]/);
 assert.match(bg, /contextMenus/);
 assert.match(bg, /chrome\.downloads/);
 const yt = readFileSync(join(dir, 'content', 'youtube.js'), 'utf8');
-// The button sits in the page flow (below the title/description box), not as a floating corner widget.
+// The pill sits in the page flow directly above the player (top of the video column), not as a floating corner widget.
 assert.match(yt, /saral-yt-inline/);
 assert.match(yt, /Download video/);
 assert.match(yt, /yt-formats/);
 assert.match(yt, /audioUrl/);
-assert.match(yt, /insertAdjacentElement\('afterend'/);
+assert.match(yt, /insertAdjacentElement\('beforebegin'/);
 // Format discovery moved to the background worker (InnerTube iOS/Android clients).
 assert.match(bg, /yt-formats/);
 assert.match(bg, /youtubei\/v1\/player/);

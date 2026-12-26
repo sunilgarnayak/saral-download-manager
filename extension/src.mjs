@@ -385,7 +385,7 @@ const YOUTUBE_JS = String.raw`
   window.__saralYt = true;
   const INLINE_ID = 'saral-yt-inline';
   const GRAD = 'linear-gradient(135deg,#0071E3,#0A84FF)';
-  const DLI = '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 4a1 1 0 0 1 2 0v9.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.4L11 13.6V4Zm-5 14a1 1 0 0 1 1-1h10a1 1 0 1 1 0 2H7a1 1 0 0 1-1-1Z"/></svg>';
+  const DLI = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 4a1 1 0 0 1 2 0v9.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.4L11 13.6V4Zm-5 14a1 1 0 0 1 1-1h10a1 1 0 1 1 0 2H7a1 1 0 0 1-1-1Z"/></svg>';
   let panel = null;
   function toast(text, bad) {
     let el = document.getElementById('saral-yt-toast');
@@ -454,24 +454,25 @@ const YOUTUBE_JS = String.raw`
     loadFormats(vid);
   }
 
-  // The button is injected into the page flow right below the title row (above the description).
+  // The pill sits in a slim row directly above the player (visible without scrolling), aligned to
+  // the player's right edge; the format menu drops down over the video from there.
   function ensureInline() {
-    const below = document.querySelector('#below ytd-watch-metadata') || document.querySelector('ytd-watch-metadata');
-    if (!below) return;
+    const player = document.querySelector('#primary-inner > #player') || document.querySelector('#player');
+    if (!player || !document.querySelector('ytd-watch-metadata')) return;
     let host = document.getElementById(INLINE_ID);
     const isNew = !host;
     if (isNew) {
       host = document.createElement('div');
       host.id = INLINE_ID;
-      host.style.cssText = 'display:flex;align-items:center;margin:12px 0 0;position:relative;';
+      host.style.cssText = 'display:flex;align-items:center;justify-content:flex-end;margin:0 0 10px;position:relative;height:32px;';
       const shadow = host.attachShadow({ mode: 'open' });
       shadow.innerHTML = '<style>' +
         ':host{all:initial}' +
         '.row{display:flex;align-items:center;gap:10px}' +
-        '#btn{font:600 14px/1 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;cursor:pointer;height:36px;padding:0 18px;border:0;border-radius:999px;background:' + GRAD + ';color:#fff;display:inline-flex;align-items:center;gap:8px;box-shadow:0 6px 16px rgba(0,113,227,.32),0 1px 3px rgba(0,0,0,.16);transition:transform .15s ease,filter .15s ease}' +
+        '#btn{font:600 13px/1 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;cursor:pointer;height:32px;padding:0 15px;border:0;border-radius:999px;background:' + GRAD + ';color:#fff;display:inline-flex;align-items:center;gap:7px;box-shadow:0 6px 16px rgba(0,113,227,.32),0 1px 3px rgba(0,0,0,.16);transition:transform .15s ease,filter .15s ease}' +
         '#btn:hover{filter:brightness(1.06);transform:translateY(-1px)}#btn:active{transform:scale(.97)}' +
-        '.note{font:500 13px/1.4 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#606060}' +
-        '#panel{position:absolute;left:0;top:48px;width:280px;padding:8px;border-radius:16px;background:#fff;color:#1d1d1f;box-shadow:0 18px 44px rgba(0,0,0,.3);display:none;flex-direction:column;gap:2px;border:1px solid rgba(0,0,0,.1);z-index:2147483646}' +
+        '.note{display:none}' +
+        '#panel{position:absolute;right:0;left:auto;top:40px;width:280px;padding:8px;border-radius:16px;background:#fff;color:#1d1d1f;box-shadow:0 18px 44px rgba(0,0,0,.3);display:none;flex-direction:column;gap:2px;border:1px solid rgba(0,0,0,.1);z-index:2147483646}' +
         '#panel.open{display:flex}' +
         '.head{padding:8px 10px;font:700 11px/1.3 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#6e6e73}' +
         '.opt{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:40px;padding:0 11px;border:0;border-radius:10px;background:transparent;color:#1d1d1f;text-align:left;font:600 13.5px/1 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;cursor:pointer}' +
@@ -479,19 +480,13 @@ const YOUTUBE_JS = String.raw`
         '.opt small{color:#6e6e73;font-weight:500;font-size:12px;white-space:nowrap}' +
         '.none{padding:8px 10px 10px;font:500 12.5px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#6e6e73}' +
         '</style><div id="panel"><div class="head">Download with Saral</div></div>' +
-        '<div class="row"><button id="btn" type="button" title="Download this video with Saral">' + DLI + '<span>Download video</span></button><span class="note">Saved by Saral</span></div>';
+        '<div class="row"><button id="btn" type="button" title="Download this video with Saral">' + DLI + '<span>Download video</span></button></div>';
       const btn = shadow.getElementById('btn');
       btn.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); toggle(videoIdFrom(location)); });
     }
     panel = host.shadowRoot.getElementById('panel');
-    // Sit right below the description box (title, owner, actions, description — all above it).
-    // Signed-out sessions render no #description; the teaser/bottom-row below the actions is next best.
-    const top = below.querySelector('#above-the-fold') || below;
-    const desc = top.querySelector('#description');
-    const bottomRow = top.querySelector('#bottom-row');
-    if (desc && desc.parentElement && top.contains(desc.parentElement)) desc.insertAdjacentElement('afterend', host);
-    else if (bottomRow) bottomRow.insertAdjacentElement('afterend', host);
-    else top.appendChild(host);
+    // First element of the player's column, directly above the player; re-insert if YouTube re-renders.
+    if (host.parentElement !== player.parentElement || host.nextElementSibling !== player) player.insertAdjacentElement('beforebegin', host);
     host.style.display = 'flex';
   }
 
