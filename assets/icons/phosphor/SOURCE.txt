@@ -1,0 +1,1 @@
+Phosphor Icons (https://phosphoricons.com), npm package @phosphor-icons/core@2.1.1, MIT licence. Only the glyphs listed in scripts/build-icons.mjs are vendored.

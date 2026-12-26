@@ -1,0 +1,32 @@
+# dependencies
+node_modules/
+
+# build output
+release/
+dist/
+dist-signed/
+signed/
+build/
+data/
+
+# generated extension artifacts (built from extension/src.mjs)
+extension/unpacked/
+extension/dist/
+extension/extension-info.json
+
+# secrets: CRX signing key and SignPath credentials — never commit
+extension/key.pem
+*.pem
+.env
+.env.*
+
+# downloaded build tools (fetched and SHA-256 verified by the CI workflow)
+tools/rcedit-x64.exe
+tools/7zip/
+
+# logs / scratch
+*.log
+*.tmp
+*.saralpart
+*.saralaudio
+*.merged

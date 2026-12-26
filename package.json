@@ -1,0 +1,36 @@
+{
+  "name": "saral-download-manager",
+  "productName": "Saral Download Manager",
+  "version": "1.0.0",
+  "license": "MIT",
+  "private": true,
+  "description": "Saral Download Manager — segmented HTTP and BitTorrent downloads in a native desktop shell.",
+  "main": "desktop/main.js",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "electron .",
+    "server": "node server.js",
+    "icons": "node scripts/make-icon.mjs",
+    "sprite": "node scripts/build-icons.mjs",
+    "extension": "node scripts/build-extension.mjs",
+    "package": "node scripts/make-icon.mjs && node scripts/build-extension.mjs && node scripts/package.mjs",
+    "installer": "\"C:\\Program Files (x86)\\NSIS\\makensis.exe\" installer\\installer.nsi",
+    "test": "node test/selfcheck.mjs && node test/api.mjs && node test/extension.mjs && node test/avmerge.mjs",
+    "test:desktop": "node test/desktop-smoke.mjs && node test/packaged-smoke.mjs"
+  },
+  "dependencies": {
+    "webtorrent": "^3.0.21"
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  },
+  "allowScripts": {
+    "node-datachannel@0.32.3": true,
+    "utp-native@2.5.3": true,
+    "bufferutil@4.3.0": true,
+    "utf-8-validate@6.2.0": true
+  }
+}

@@ -1,0 +1,119 @@
+name: Windows installer
+
+# Builds the Saral Download Manager installer from source on a clean Windows runner, runs the
+# test suite, and — once SignPath Foundation access is configured — submits the installer to
+# SignPath for free Authenticode signing (see docs/SIGNPATH.md).
+#
+# Signing is skipped automatically while SIGNPATH_API_TOKEN is not set, so the workflow is green
+# from the very first push and starts signing the moment the repository variables/secrets exist.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Fetch pinned build tools (FFmpeg + rcedit) and verify SHA-256
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build, tools | Out-Null
+          Invoke-WebRequest "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-win32-x64" -OutFile build/ffmpeg.exe
+          Invoke-WebRequest "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe" -OutFile tools/rcedit-x64.exe
+          $ff = (Get-FileHash build/ffmpeg.exe -Algorithm SHA256).Hash
+          if ($ff -ne "04E1307997530F9CF2FE35CBA2CA7E8875CA91DA02F89D6C7243DF819C94AD00") { throw "ffmpeg.exe SHA-256 mismatch: $ff" }
+          $re = (Get-FileHash tools/rcedit-x64.exe -Algorithm SHA256).Hash
+          if ($re -ne "3E7801DB1A5EDBEC91B49A24A094AAD776CB4515488EA5A4CA2289C400EADE2A") { throw "rcedit-x64.exe SHA-256 mismatch: $re" }
+
+      - name: Ensure NSIS
+        shell: pwsh
+        run: |
+          $mk = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $mk)) { choco install nsis -y --no-progress }
+          & $mk -VERSION
+
+      - name: Generate icons and the unpacked capture extension
+        shell: pwsh
+        run: |
+          node scripts/make-icon.mjs
+          node scripts/build-extension.mjs
+
+      - name: Test (engine self-check, API, extension, A/V merge)
+        run: npm test
+
+      - name: Build portable package and installer
+        shell: pwsh
+        run: |
+          node scripts/package.mjs
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" installer\installer.nsi
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "release\Saral Download Manager Setup.exe" "dist\Saral Download Manager Setup.exe"
+          Get-FileHash "dist\Saral Download Manager Setup.exe" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  Saral Download Manager Setup.exe" } | Set-Content dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Upload unsigned installer
+        id: upload-unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-installer
+          path: |
+            dist/Saral Download Manager Setup.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Submit installer to SignPath for signing
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: signed
+
+      - name: Verify the signature on the returned installer
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path signed -Recurse -Filter "Saral Download Manager Setup.exe" | Select-Object -First 1
+          if (-not $signed) { throw "SignPath did not return a signed installer." }
+          New-Item -ItemType Directory -Force dist-signed | Out-Null
+          Copy-Item $signed.FullName "dist-signed\Saral Download Manager Setup.exe" -Force
+          $sig = Get-AuthenticodeSignature "dist-signed\Saral Download Manager Setup.exe"
+          "Signature status: $($sig.Status) | Signer: $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne 'Valid') { throw "Signed installer is not valid: $($sig.StatusMessage)" }
+          Get-FileHash "dist-signed\Saral Download Manager Setup.exe" -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLowerInvariant())  Saral Download Manager Setup.exe" } | Set-Content dist-signed\SHA256SUMS.txt
+
+      - name: Upload signed installer
+        if: ${{ env.SIGNPATH_API_TOKEN != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-installer
+          path: |
+            dist-signed/Saral Download Manager Setup.exe
+            dist-signed/SHA256SUMS.txt
+          if-no-files-found: error

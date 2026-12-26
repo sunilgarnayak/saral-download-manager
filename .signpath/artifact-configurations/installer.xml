@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for the Saral Download Manager installer (NSIS).
+
+  GitHub Actions wraps every uploaded artifact in a ZIP archive, so the root element is
+  <zip-file>. Upload this file in the SignPath portal under
+  Project -> Artifact Configurations with the slug "installer"
+  (the workflow passes artifact-configuration-slug: installer).
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="Saral Download Manager Setup.exe">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
