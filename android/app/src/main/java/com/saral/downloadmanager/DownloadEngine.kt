@@ -1,0 +1,391 @@
+package com.saral.downloadmanager
+
+import android.content.ContentValues
+import android.content.Context
+import android.os.Environment
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.webkit.MimeTypeMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.URL
+import java.net.UnknownHostException
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLongArray
+import javax.net.ssl.SSLException
+import kotlin.coroutines.coroutineContext
+import kotlin.math.min
+
+class HttpException(val code: Int) : IOException("HTTP $code")
+
+/**
+ * Application-scoped download queue. Owns the job list (persisted by JobStore) and runs each
+ * download as a coroutine: parallel range segments when the server allows it, one stream otherwise.
+ */
+class DownloadEngine(context: Context) {
+    private val app = context.applicationContext
+    private val store = JobStore(app)
+    private val resolver = app.contentResolver
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
+    private val handles = HashMap<String, Job>()
+    private val partialsDir = File(app.filesDir, "partials").apply { mkdirs() }
+
+    private val _jobs = MutableStateFlow(store.load())
+    val jobs: StateFlow<List<DownloadJob>> = _jobs.asStateFlow()
+
+    fun find(id: String): DownloadJob? = _jobs.value.firstOrNull { it.id == id }
+
+    fun add(rawUrl: String): String? {
+        val url = Format.normalizeUrl(rawUrl) ?: return null
+        val job = DownloadJob(id = UUID.randomUUID().toString(), url = url, name = Format.fileNameFrom(url))
+        _jobs.update { listOf(job) + it }
+        persist()
+        start(job.id)
+        return job.id
+    }
+
+    fun start(id: String) {
+        synchronized(lock) {
+            val existing = handles[id]
+            if (existing?.isActive == true) return
+            val job = find(id) ?: return
+            if (job.status == Status.DONE) return
+            update(id) { it.copy(status = Status.DOWNLOADING, error = null) }
+            DownloadService.ensure(app)
+            lateinit var coro: Job
+            coro = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    existing?.join()
+                    runJob(id)
+                } catch (_: CancellationException) {
+                    // pause() already switched the job to PAUSED and persisted the last segment state
+                } catch (t: Throwable) {
+                    // A cancelled run ends with a socket error; pause() already set PAUSED. Only a live run is a failure.
+                    if (isActive) update(id) { it.copy(status = Status.FAILED, speed = 0L, error = describe(t)) }
+                } finally {
+                    onFinished(id, coro)
+                }
+            }
+            handles[id] = coro
+            coro.start()
+        }
+    }
+
+    fun pause(id: String) {
+        update(id) { if (it.isActive) it.copy(status = Status.PAUSED, speed = 0L) else it }
+        synchronized(lock) { handles[id]?.cancel() }
+        syncService()
+    }
+
+    fun remove(id: String) {
+        synchronized(lock) { handles.remove(id)?.cancel() }
+        val job = find(id) ?: return
+        _jobs.update { list -> list.filterNot { it.id == id } }
+        persist()
+        // A finished download stays in Downloads/Saral; removing the row only forgets it.
+        if (job.status != Status.DONE) partialsDir.resolve("$id.part").delete()
+        syncService()
+    }
+
+    private fun onFinished(id: String, coro: Job) {
+        synchronized(lock) { if (handles[id] === coro) handles.remove(id) }
+        persist()
+        syncService()
+    }
+
+    private fun syncService() {
+        if (_jobs.value.none { it.isActive }) DownloadService.stop(app)
+    }
+
+    private fun update(id: String, transform: (DownloadJob) -> DownloadJob): DownloadJob? {
+        var result: DownloadJob? = null
+        _jobs.update { list ->
+            list.map { j -> if (j.id == id) transform(j).also { result = it } else j }
+        }
+        persist()
+        return result
+    }
+
+    private fun persist() = store.save(_jobs.value)
+
+    // ---- download pipeline ------------------------------------------------------------------
+
+    private suspend fun runJob(id: String) = withContext(Dispatchers.IO) {
+        var job = find(id) ?: return@withContext
+        val tmp = partialsDir.resolve("$id.part")
+
+        if (job.segments.isEmpty() && job.total <= 0) {
+            val p = probe(job.url)
+            job = update(id) { j ->
+                j.copy(
+                    url = p.url,
+                    total = p.total,
+                    etag = p.etag,
+                    mime = p.mime,
+                    name = if (j.name == "download") Format.fileNameFrom(p.url, p.disposition) else j.name,
+                )
+            } ?: return@withContext
+            if (p.acceptRanges && p.total >= MIN_SEGMENTED) {
+                job = update(id) { it.copy(segments = planSegments(p.total)) } ?: return@withContext
+            }
+        }
+        if (job.segments.isNotEmpty()) runSegmented(id, job, tmp) else runSingle(id, job, tmp)
+        finish(id, tmp)
+    }
+
+    private data class Probe(
+        val url: String,
+        val total: Long,
+        val acceptRanges: Boolean,
+        val etag: String?,
+        val mime: String?,
+        val disposition: String?,
+    )
+
+    private fun probe(url: String): Probe {
+        val conn = open(url, range = "0-0")
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw HttpException(code)
+            val etag = conn.getHeaderField("ETag")
+            val mime = conn.contentType?.substringBefore(';')?.trim()
+            val disposition = conn.getHeaderField("Content-Disposition")
+            val finalUrl = conn.url.toString()
+            return if (code == 206) {
+                val total = Regex("/(\\d+)\\s*$").find(conn.getHeaderField("Content-Range") ?: "")?.groupValues?.get(1)?.toLongOrNull() ?: -1L
+                Probe(finalUrl, total, true, etag, mime, disposition)
+            } else {
+                Probe(finalUrl, conn.contentLengthLong.takeIf { it >= 0 } ?: -1L, false, etag, mime, disposition)
+            }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun open(url: String, range: String? = null, ifRange: String? = null): HttpURLConnection {
+        var current = url
+        var hops = 0
+        while (true) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", USER_AGENT)
+                // Byte offsets must line up with the file; never let the server compress the body.
+                setRequestProperty("Accept-Encoding", "identity")
+                if (range != null) setRequestProperty("Range", "bytes=$range")
+                if (ifRange != null) setRequestProperty("If-Range", ifRange)
+            }
+            val code = conn.responseCode
+            val location = if (code in 301..308) conn.getHeaderField("Location") else null
+            if (location != null && hops < 5) {
+                conn.disconnect()
+                current = URL(URL(current), location).toString()
+                hops++
+                continue
+            }
+            return conn
+        }
+    }
+
+    private fun planSegments(total: Long): List<Segment> {
+        val n = min(MAX_CONNECTIONS.toLong(), maxOf(1L, (total + MIN_SEGMENT - 1) / MIN_SEGMENT)).toInt()
+        val parts = mutableListOf<Segment>()
+        var start = 0L
+        for (i in 0 until n) {
+            val size = total / n + if (i < total % n) 1 else 0
+            if (size <= 0) continue
+            parts += Segment(start, start + size - 1)
+            start += size
+        }
+        return parts
+    }
+
+    private suspend fun runSegmented(id: String, job: DownloadJob, tmp: File) = coroutineScope {
+        val segs = job.segments
+        val done = AtomicLongArray(LongArray(segs.size) { segs[it].done })
+        RandomAccessFile(tmp, "rw").use { raf -> if (raf.length() != job.total) raf.setLength(job.total) }
+        val meter = launch {
+            var lastT = SystemClock.elapsedRealtime()
+            var lastBytes = sumOf(done)
+            while (true) {
+                delay(500)
+                val now = SystemClock.elapsedRealtime()
+                val bytes = sumOf(done)
+                val bps = if (now > lastT) (bytes - lastBytes) * 1000L / (now - lastT) else 0L
+                lastT = now
+                lastBytes = bytes
+                update(id) { j ->
+                    j.copy(segments = j.segments.mapIndexed { i, s -> s.copy(done = done.get(i)) }, done = bytes, speed = bps)
+                }
+            }
+        }
+        try {
+            // Inner scope waits for every segment; without it the meter would be cancelled at once.
+            coroutineScope {
+                for ((i, seg) in segs.withIndex()) {
+                    if (done.get(i) >= seg.length) continue
+                    launch { downloadSegment(job, seg, done, i, tmp) }
+                }
+            }
+        } finally {
+            meter.cancel()
+            withContext(NonCancellable) {
+                val bytes = sumOf(done)
+                update(id) { j ->
+                    j.copy(segments = j.segments.mapIndexed { i, s -> s.copy(done = done.get(i)) }, done = bytes, speed = 0L)
+                }
+            }
+        }
+    }
+
+    private fun sumOf(done: AtomicLongArray): Long {
+        var s = 0L
+        for (i in 0 until done.length()) s += done.get(i)
+        return s
+    }
+
+    private suspend fun downloadSegment(job: DownloadJob, seg: Segment, done: AtomicLongArray, index: Int, tmp: File) {
+        val start = seg.start + done.get(index)
+        if (start > seg.end) return
+        val conn = open(job.url, range = "$start-${seg.end}", ifRange = job.etag)
+        val hook = coroutineContext[Job]?.invokeOnCompletion { runCatching { conn.disconnect() } }
+        try {
+            val code = conn.responseCode
+            if (code == 200) throw IOException("The server stopped supporting resume. Try again from the start.")
+            if (code != 206) throw HttpException(code)
+            val rangeStart = Regex("bytes\\s+(\\d+)-").find(conn.getHeaderField("Content-Range") ?: "")?.groupValues?.get(1)?.toLongOrNull()
+            if (rangeStart != start) throw IOException("The server sent an unexpected byte range.")
+            RandomAccessFile(tmp, "rw").use { raf ->
+                raf.seek(start)
+                conn.inputStream.use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    var pos = start
+                    while (pos <= seg.end && coroutineContext.isActive) {
+                        val n = input.read(buf, 0, min(buf.size.toLong(), seg.end - pos + 1).toInt())
+                        if (n < 0) break
+                        raf.write(buf, 0, n)
+                        pos += n
+                        done.set(index, pos - seg.start)
+                    }
+                    if (!coroutineContext.isActive) throw CancellationException()
+                    if (pos <= seg.end) throw IOException("The connection closed before the file finished.")
+                }
+            }
+        } finally {
+            hook?.dispose()
+            conn.disconnect()
+        }
+    }
+
+    // Servers that ignore ranges have no resume: a paused single-stream job restarts from zero.
+    private suspend fun runSingle(id: String, job: DownloadJob, tmp: File) {
+        val conn = open(job.url)
+        val hook = coroutineContext[Job]?.invokeOnCompletion { runCatching { conn.disconnect() } }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw HttpException(code)
+            val knownTotal = conn.contentLengthLong.takeIf { it >= 0 } ?: job.total
+            RandomAccessFile(tmp, "rw").use { raf ->
+                raf.setLength(0)
+                raf.seek(0)
+                conn.inputStream.use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    var done = 0L
+                    var lastT = SystemClock.elapsedRealtime()
+                    var lastBytes = 0L
+                    var lastEmit = 0L
+                    while (coroutineContext.isActive) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        raf.write(buf, 0, n)
+                        done += n
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastEmit >= 400) {
+                            val bps = if (now > lastT) (done - lastBytes) * 1000L / (now - lastT) else 0L
+                            lastT = now
+                            lastBytes = done
+                            lastEmit = now
+                            update(id) { it.copy(done = done, total = knownTotal, speed = bps) }
+                        }
+                    }
+                    if (!coroutineContext.isActive) throw CancellationException()
+                    update(id) { it.copy(done = done, total = if (knownTotal > 0) knownTotal else done, speed = 0L) }
+                }
+            }
+        } finally {
+            hook?.dispose()
+            conn.disconnect()
+        }
+    }
+
+    private suspend fun finish(id: String, tmp: File) = withContext(Dispatchers.IO) {
+        val job = find(id) ?: return@withContext
+        if (!tmp.exists()) throw IOException("The partial file disappeared. Try again.")
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, job.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeFor(job))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Saral")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Couldn't save the file to Downloads.")
+        try {
+            val out = resolver.openOutputStream(uri) ?: throw IOException("Couldn't save the file to Downloads.")
+            out.use { o -> FileInputStream(tmp).use { it.copyTo(o) } }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
+        tmp.delete()
+        val finished = update(id) {
+            it.copy(status = Status.DONE, uri = uri.toString(), speed = 0L, error = null, done = if (it.total > 0) it.total else it.done)
+        } ?: job
+        runCatching { DownloadService.notifyDone(app, finished.name, uri) }
+    }
+
+    private fun mimeFor(job: DownloadJob): String {
+        val ext = job.name.substringAfterLast('.', "").lowercase(Locale.US)
+        val fromExt = if (ext.isNotEmpty()) MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) else null
+        return fromExt ?: job.mime?.takeIf { it != "application/octet-stream" } ?: "application/octet-stream"
+    }
+
+    private fun describe(t: Throwable): String = when (t) {
+        is UnknownHostException -> "Can't find that server. Check the link or your connection."
+        is SocketTimeoutException -> "The server took too long to respond."
+        is SSLException -> "The secure connection failed."
+        is HttpException -> "The server returned HTTP ${t.code}."
+        is IOException -> t.message?.takeIf { it.isNotBlank() && it.length < 120 } ?: "Network error. Try again."
+        else -> "Download failed. Try again."
+    }
+
+    companion object {
+        const val MAX_CONNECTIONS = 4
+        private const val MIN_SEGMENTED = 1024L * 1024L
+        private const val MIN_SEGMENT = 256L * 1024L
+        private const val USER_AGENT = "SaralDownloadManager/1.0 (Android)"
+    }
+}

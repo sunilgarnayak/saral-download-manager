@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Medium width (600dp+): wider gutter, content still capped at 640dp. -->
+    <dimen name="gutter">24dp</dimen>
+    <dimen name="hero_text_size">44sp</dimen>
+    <dimen name="job_tile_size">46dp</dimen>
+</resources>

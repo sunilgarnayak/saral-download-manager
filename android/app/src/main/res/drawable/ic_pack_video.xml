@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Saral icon pack glyph (assets/icons/saral-pack.json), white on a pack-coloured tile. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4zM10 16v-5l4.5 2.5L10 16zm4-3.5l-3 2v-4l3 2z M10 6v2h1v-2h-1z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M11 15v3.5l3-3.5h-1.5v-3.5h-1.5v3.5H9.5l3 3.5z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M12,11 L12,18 L10,18 L10,15 L8,15 L11,21 L14,15 L12,15 Z" />
+</vector>

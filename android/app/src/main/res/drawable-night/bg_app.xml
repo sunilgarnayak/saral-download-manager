@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Canvas: black with the desktop's azure aura in two corners. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/background" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerColor="#1A0A84FF"
+                android:centerX="0.0"
+                android:centerY="0.0"
+                android:endColor="#000A84FF"
+                android:gradientRadius="440dp"
+                android:startColor="#330A84FF"
+                android:type="radial" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:centerColor="#0F5AC8FA"
+                android:centerX="1.0"
+                android:centerY="1.0"
+                android:endColor="#005AC8FA"
+                android:gradientRadius="480dp"
+                android:startColor="#1F5AC8FA"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

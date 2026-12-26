@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Saral Download</string>
+    <string name="brand_name">Saral</string>
+    <string name="brand_sub">Download Manager</string>
+
+    <string name="hero_title">Downloads</string>
+    <string name="hero_sub">Save anything from the web — files, videos, audio — fast and private on this device.</string>
+
+    <string name="stat_active_label">Active downloads</string>
+    <string name="stat_active_idle">Idle</string>
+    <string name="stat_active_running">%1$d running</string>
+    <string name="stat_done_label">Completed</string>
+    <string name="stat_done_none">Nothing yet</string>
+    <string name="stat_done_of">%1$d of %2$d done</string>
+    <string name="stat_received_label">Data received</string>
+    <string name="stat_received_none">Nothing received yet</string>
+    <string name="stat_received_across">across %1$d downloads</string>
+
+    <string name="url_hint">Paste a link…</string>
+    <string name="action_download">Download</string>
+    <string name="action_paste_link">Paste link from clipboard</string>
+    <string name="error_invalid_url">Enter a valid http:// or https:// link.</string>
+    <string name="clipboard_empty">No link on the clipboard.</string>
+    <string name="add_hint">Finished files are saved to Downloads/Saral. You can also share a link to Saral Download from any app.</string>
+    <string name="fab_add">New download</string>
+
+    <string name="list_title">Your downloads</string>
+    <string name="empty_title">Nothing downloading yet</string>
+    <string name="empty_body">Paste a link above or share a link to Saral Download from any app.</string>
+    <string name="empty_cta">Add a link</string>
+    <string name="footer">Runs locally on this device. Only the downloads you start use your connection.</string>
+
+    <string name="pill_downloading">Downloading</string>
+    <string name="pill_queued">Queued</string>
+    <string name="pill_paused">Paused</string>
+    <string name="pill_done">Completed</string>
+    <string name="pill_failed">Failed</string>
+
+    <string name="status_waiting">Waiting…</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_downloaded">Downloaded %1$s</string>
+    <string name="eta_left">%1$s left</string>
+    <string name="meta_of">%1$s of %2$s</string>
+    <string name="meta_connections">%1$d\u00A0connections</string>
+    <string name="saved_to">Saved to Downloads/Saral</string>
+    <string name="status_failed">Download failed</string>
+    <string name="cd_progress">Download progress for %1$s: %2$d%%</string>
+    <string name="open_failed">No app can open this file.</string>
+
+    <string name="cd_pause">Pause %1$s</string>
+    <string name="cd_resume">Resume %1$s</string>
+    <string name="cd_retry">Retry %1$s</string>
+    <string name="cd_remove">Remove %1$s</string>
+    <string name="cd_forget">Remove %1$s from the list</string>
+
+    <string name="notif_percent">%1$d%%</string>
+    <string name="notif_progress">%1$d%% · %2$s</string>
+    <string name="notif_progress_eta">%1$d%% · %2$s · %3$s left</string>
+    <string name="notif_n_files">%1$d downloads</string>
+    <string name="notif_done_title">Download complete</string>
+    <string name="channel_progress">Downloads in progress</string>
+    <string name="channel_progress_desc">Shows download progress while files are downloading</string>
+    <string name="channel_done">Completed downloads</string>
+    <string name="channel_done_desc">Notifies when a download finishes</string>
+</resources>

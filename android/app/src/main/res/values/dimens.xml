@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Compact width (< 600dp): 16dp gutter, content capped at 640dp. -->
+    <dimen name="gutter">16dp</dimen>
+    <dimen name="content_max_width">640dp</dimen>
+    <dimen name="hero_text_size">36sp</dimen>
+    <dimen name="section_text_size">23sp</dimen>
+    <dimen name="job_tile_size">42dp</dimen>
+</resources>

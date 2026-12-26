@@ -164,6 +164,29 @@ Deliberate shortcuts (see `.ai/DECISIONS.md`): JSON state instead of SQLite, pol
 active, 2.5 s idle) instead of push, no transfer scheduler yet, HTTP(S) + BitTorrent only (no FTP),
 no auto-update. Only download content you have the right to download.
 
+## Android app (Google Play)
+
+A native Kotlin app lives in `android/` (`com.saral.downloadmanager`, Android 10+, Material 3,
+light/dark, phones / tablets / foldables). It mirrors the desktop app's "warm precision" UI: Inter +
+Plus Jakarta Sans, azure accent, bento overview, inline composer card and segmented progress job cards
+(see [android/FONT-LICENSES.md](android/FONT-LICENSES.md) and the emulator captures in
+[docs/screenshots/android](docs/screenshots/android)). v1: HTTP(S) downloads by URL with up to 4
+parallel range segments and resume, foreground-service progress notifications,
+pause/resume/retry/remove, files saved to `Downloads/Saral` via MediaStore. No account, no ads, no
+analytics. BitTorrent and YouTube capture are desktop-only (not included on Android).
+
+```powershell
+$env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot"   # any JDK 17+
+cd android
+.\gradlew.bat --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease
+```
+
+The release bundle is `android/app/build/outputs/bundle/release/app-release.aab`. CI
+(`.github/workflows/android-release.yml`) builds it on every `v*` tag and signs it when the
+`ANDROID_KEYSTORE_*` secrets exist. Play Console steps (upload key, data safety, privacy policy,
+listing assets, testing): [docs/GOOGLE_PLAY.md](docs/GOOGLE_PLAY.md) and
+[docs/PRIVACY.md](docs/PRIVACY.md).
+
 ## License
 
 [MIT](LICENSE). Third-party components keep their own licenses: Electron (MIT), WebTorrent (MIT),

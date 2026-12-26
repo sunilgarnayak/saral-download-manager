@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Desktop "warm precision" tokens (public/index.html, [data-theme="dark"]). -->
+    <color name="primary">#0A84FF</color>
+    <color name="on_primary">#001428</color>
+    <color name="primary_container">#192D42</color>
+    <color name="on_primary_container">#6CB6FF</color>
+    <color name="background">#000000</color>
+    <color name="on_background">#F5F5F7</color>
+    <color name="surface">#1C1C1E</color>
+    <color name="on_surface">#F5F5F7</color>
+    <color name="surface_variant">#2C2C2E</color>
+    <color name="on_surface_variant">#D1D1D6</color>
+    <color name="outline">#98989D</color>
+    <color name="outline_variant">#3A3A3C</color>
+    <color name="error">#FF453A</color>
+    <color name="on_error">#2A0503</color>
+    <color name="error_container">#402322</color>
+    <color name="on_error_container">#FF9A93</color>
+
+    <color name="surface_container_lowest">#000000</color>
+    <color name="surface_container_low">#1C1C1E</color>
+    <color name="surface_container">#1C1C1E</color>
+    <color name="surface_container_high">#2C2C2E</color>
+    <color name="surface_container_highest">#3A3A3C</color>
+
+    <color name="ink_1">#F5F5F7</color>
+    <color name="ink_2">#D1D1D6</color>
+    <color name="ink_3">#A1A1A6</color>
+    <color name="ink_4">#98989D</color>
+    <color name="stroke_1">#303033</color>
+    <color name="stroke_2">#434346</color>
+    <color name="layer_2">#2C2C2E</color>
+    <color name="layer_3">#3A3A3C</color>
+    <color name="track">#2C2C2E</color>
+
+    <color name="brand_fill">#0A84FF</color>
+    <color name="brand_pressed">#0071E3</color>
+    <color name="brand_text">#6CB6FF</color>
+    <color name="brand_subtle">#192D42</color>
+    <color name="accent_from">#0A84FF</color>
+    <color name="accent_to">#5AC8FA</color>
+    <color name="on_brand">#001428</color>
+    <color name="stat_ic_bg">#26001428</color>
+    <color name="icon_cut">#FFFFFF</color>
+
+    <color name="ok_ink">#7FDCA4</color>
+    <color name="ok_bg">#1F332A</color>
+    <color name="ok_fill">#2F9E63</color>
+    <color name="err_ink">#FF9A93</color>
+    <color name="err_bg">#402322</color>
+    <color name="err_fill">#FF453A</color>
+    <color name="neutral_bg">#2C2C2E</color>
+    <color name="neutral_ink">#D1D1D6</color>
+    <color name="progress_idle">#8E8E93</color>
+
+    <color name="pack_docs">#3461E8</color>
+    <color name="pack_video">#E03A3A</color>
+    <color name="pack_audio">#8B5CF6</color>
+    <color name="pack_images">#10A774</color>
+    <!-- Darker than the desktop token (#E08A17) so the white glyph keeps 3:1 on the tile. -->
+    <color name="pack_archives">#D47C12</color>
+    <color name="pack_apps">#5B6B82</color>
+</resources>

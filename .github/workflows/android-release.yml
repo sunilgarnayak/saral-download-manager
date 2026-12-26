@@ -1,0 +1,67 @@
+name: Android release
+
+# Builds the Android app (unit tests, debug APK, release AAB). When the ANDROID_KEYSTORE_* secrets
+# are configured the bundle is signed with the upload key and ready to upload to Play Console
+# (see docs/GOOGLE_PLAY.md); without them it is an unsigned bundle so the workflow stays green.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      - name: Configure upload key
+        shell: bash
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            mkdir -p keystore
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > keystore/upload.jks
+            cat > keystore.properties <<EOF
+          storeFile=keystore/upload.jks
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+            echo "Release builds will be signed with the upload key."
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret: building an unsigned bundle."
+          fi
+
+      - name: Test and build
+        run: ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug :app:bundleRelease
+
+      - name: Upload bundle and APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: android-release
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/bundle/release/*.aab
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/apk/debug/*.apk

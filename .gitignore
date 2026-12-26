@@ -24,6 +24,15 @@ extension/key.pem
 tools/rcedit-x64.exe
 tools/7zip/
 
+# android
+android/local.properties
+android/.gradle/
+android/.kotlin/
+android/keystore/
+android/keystore.properties
+*.jks
+*.keystore
+
 # logs / scratch
 *.log
 *.tmp
