@@ -2,6 +2,7 @@ package com.saral.downloadmanager
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
@@ -25,6 +26,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
@@ -36,6 +38,7 @@ import java.util.concurrent.atomic.AtomicLongArray
 import javax.net.ssl.SSLException
 import kotlin.coroutines.coroutineContext
 import kotlin.math.min
+import org.libtorrent4j.TorrentStatus
 
 class HttpException(val code: Int) : IOException("HTTP $code")
 
@@ -51,11 +54,34 @@ class DownloadEngine(context: Context) {
     private val lock = Any()
     private val handles = HashMap<String, Job>()
     private val partialsDir = File(app.filesDir, "partials").apply { mkdirs() }
+    private val torrentsDir = File(app.filesDir, "torrents").apply { mkdirs() }
+    private val torrents = TorrentClient()
 
     private val _jobs = MutableStateFlow(store.load())
     val jobs: StateFlow<List<DownloadJob>> = _jobs.asStateFlow()
 
     fun find(id: String): DownloadJob? = _jobs.value.firstOrNull { it.id == id }
+
+    /** Adds a magnet link as a torrent job; an existing job for the same info hash is reused. */
+    fun addMagnet(raw: String): String? {
+        val magnet = Format.normalizeMagnet(raw) ?: return null
+        val hash = Format.magnetInfoHash(magnet) ?: return null
+        _jobs.value.firstOrNull { it.kind == JobKind.TORRENT && it.infoHash.equals(hash, ignoreCase = true) }?.let { existing ->
+            if (existing.status == Status.PAUSED || existing.status == Status.FAILED) start(existing.id)
+            return existing.id
+        }
+        val job = DownloadJob(
+            id = UUID.randomUUID().toString(),
+            url = magnet,
+            name = Format.magnetName(magnet) ?: "Magnet download",
+            kind = JobKind.TORRENT,
+            infoHash = hash,
+        )
+        _jobs.update { listOf(job) + it }
+        persist()
+        start(job.id)
+        return job.id
+    }
 
     fun add(rawUrl: String): String? {
         val url = Format.normalizeUrl(rawUrl) ?: return null
@@ -78,12 +104,12 @@ class DownloadEngine(context: Context) {
             coro = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     existing?.join()
-                    runJob(id)
+                    if (job.kind == JobKind.TORRENT) runTorrent(id) else runJob(id)
                 } catch (_: CancellationException) {
                     // pause() already switched the job to PAUSED and persisted the last segment state
                 } catch (t: Throwable) {
                     // A cancelled run ends with a socket error; pause() already set PAUSED. Only a live run is a failure.
-                    if (isActive) update(id) { it.copy(status = Status.FAILED, speed = 0L, error = describe(t)) }
+                    if (isActive) update(id) { it.copy(status = Status.FAILED, speed = 0L, peers = 0, error = describe(t)) }
                 } finally {
                     onFinished(id, coro)
                 }
@@ -94,7 +120,7 @@ class DownloadEngine(context: Context) {
     }
 
     fun pause(id: String) {
-        update(id) { if (it.isActive) it.copy(status = Status.PAUSED, speed = 0L) else it }
+        update(id) { if (it.isActive) it.copy(status = Status.PAUSED, speed = 0L, peers = 0) else it }
         synchronized(lock) { handles[id]?.cancel() }
         syncService()
     }
@@ -104,8 +130,13 @@ class DownloadEngine(context: Context) {
         val job = find(id) ?: return
         _jobs.update { list -> list.filterNot { it.id == id } }
         persist()
-        // A finished download stays in Downloads/Saral; removing the row only forgets it.
-        if (job.status != Status.DONE) partialsDir.resolve("$id.part").delete()
+        if (job.kind == JobKind.TORRENT) {
+            torrents.remove(id)
+            scope.launch(Dispatchers.IO) { torrentsDir.resolve(id).deleteRecursively() }
+        } else if (job.status != Status.DONE) {
+            // A finished download stays in Downloads/Saral; removing the row only forgets it.
+            partialsDir.resolve("$id.part").delete()
+        }
         syncService()
     }
 
@@ -117,6 +148,12 @@ class DownloadEngine(context: Context) {
 
     private fun syncService() {
         if (_jobs.value.none { it.isActive }) DownloadService.stop(app)
+        // No torrent downloading: release the libtorrent session; a paused job re-adds its magnet on resume.
+        if (_jobs.value.none { it.kind == JobKind.TORRENT && it.isActive }) {
+            scope.launch(Dispatchers.IO) {
+                torrents.stopIfUnused { _jobs.value.any { it.kind == JobKind.TORRENT && it.isActive } }
+            }
+        }
     }
 
     private fun update(id: String, transform: (DownloadJob) -> DownloadJob): DownloadJob? {
@@ -344,22 +381,7 @@ class DownloadEngine(context: Context) {
     private suspend fun finish(id: String, tmp: File) = withContext(Dispatchers.IO) {
         val job = find(id) ?: return@withContext
         if (!tmp.exists()) throw IOException("The partial file disappeared. Try again.")
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, job.name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mimeFor(job))
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Saral")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: throw IOException("Couldn't save the file to Downloads.")
-        try {
-            val out = resolver.openOutputStream(uri) ?: throw IOException("Couldn't save the file to Downloads.")
-            out.use { o -> FileInputStream(tmp).use { it.copyTo(o) } }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-        } catch (t: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
-            throw t
-        }
+        val uri = saveToDownloads(job.name, "${Environment.DIRECTORY_DOWNLOADS}/Saral", mimeFor(job)) { FileInputStream(tmp) }
         tmp.delete()
         val finished = update(id) {
             it.copy(status = Status.DONE, uri = uri.toString(), speed = 0L, error = null, done = if (it.total > 0) it.total else it.done)
@@ -367,10 +389,110 @@ class DownloadEngine(context: Context) {
         runCatching { DownloadService.notifyDone(app, finished.name, uri) }
     }
 
-    private fun mimeFor(job: DownloadJob): String {
-        val ext = job.name.substringAfterLast('.', "").lowercase(Locale.US)
+    private fun saveToDownloads(displayName: String, relativePath: String, mime: String, open: () -> InputStream): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("Couldn't save the file to Downloads.")
+        try {
+            val out = resolver.openOutputStream(uri) ?: throw IOException("Couldn't save the file to Downloads.")
+            out.use { o -> open().use { it.copyTo(o) } }
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
+        return uri
+    }
+
+    private fun mimeFor(job: DownloadJob): String = mimeFromName(job.name, job.mime)
+
+    private fun mimeFromName(name: String, fallback: String? = null): String {
+        val ext = name.substringAfterLast('.', "").lowercase(Locale.US)
         val fromExt = if (ext.isNotEmpty()) MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) else null
-        return fromExt ?: job.mime?.takeIf { it != "application/octet-stream" } ?: "application/octet-stream"
+        return fromExt ?: fallback?.takeIf { it != "application/octet-stream" } ?: "application/octet-stream"
+    }
+
+    // ---- BitTorrent -------------------------------------------------------------------------
+
+    private suspend fun runTorrent(id: String) = withContext(Dispatchers.IO) {
+        val job = find(id) ?: return@withContext
+        val dir = torrentsDir.resolve(id)
+        if (!torrents.resume(id)) {
+            dir.mkdirs()
+            if (!torrents.add(id, job.url, dir)) throw IllegalArgumentException("bad magnet")
+        }
+        while (coroutineContext.isActive) {
+            delay(500)
+            val st = torrents.status(id) ?: continue
+            if (st.errorCode().isError()) throw IOException(TORRENT_FAILED)
+            if (!st.hasMetadata()) {
+                update(id) { j -> if (j.status != Status.DOWNLOADING) j else j.copy(total = -1, done = 0, speed = 0, peers = st.numPeers()) }
+                continue
+            }
+            if (st.isFinished) {
+                finishTorrent(id, job.name, dir, st)
+                return@withContext
+            }
+            val name = Format.sanitizeFileName(st.name().ifBlank { job.name })
+            update(id) { j ->
+                if (j.status != Status.DOWNLOADING) j
+                else j.copy(
+                    name = name,
+                    total = st.totalWanted(),
+                    done = st.totalWantedDone(),
+                    speed = st.downloadRate().toLong(),
+                    peers = st.numPeers(),
+                )
+            }
+        }
+    }
+
+    /** Stops seeding, copies every finished file into Downloads/Saral (keeping the torrent's folders) and marks DONE. */
+    private suspend fun finishTorrent(id: String, fallbackName: String, dir: File, st: TorrentStatus) = withContext(Dispatchers.IO) {
+        torrents.remove(id)
+        val job = find(id) ?: return@withContext
+        val files = dir.walkTopDown().filter { it.isFile }.sortedBy { it.path }.toList()
+        if (files.isEmpty()) throw IOException(TORRENT_FAILED)
+        val multi = !(files.size == 1 && files[0].parentFile == dir)
+        val top = Format.sanitizeFileName(files[0].relativeTo(dir).invariantSeparatorsPath.substringBefore('/'))
+        var firstUri: Uri? = null
+        var savedBytes = 0L
+        for (f in files) {
+            val rel = f.relativeTo(dir).invariantSeparatorsPath
+            val relativePath = if (!multi) {
+                "${Environment.DIRECTORY_DOWNLOADS}/Saral"
+            } else {
+                val subDir = rel.substringAfter('/', "").substringBeforeLast('/', "")
+                val cleanSub = subDir.split('/').filter { it.isNotEmpty() }.joinToString("/") { Format.sanitizeFileName(it) }
+                listOf(Environment.DIRECTORY_DOWNLOADS, "Saral", top, cleanSub).filter { it.isNotEmpty() }.joinToString("/")
+            }
+            val displayName = Format.sanitizeFileName(f.name)
+            val uri = saveToDownloads(displayName, relativePath, mimeFromName(displayName)) { FileInputStream(f) }
+            if (firstUri == null) firstUri = uri
+            savedBytes += f.length()
+        }
+        val uri = firstUri ?: throw IOException(TORRENT_FAILED)
+        dir.deleteRecursively()
+        val wanted = st.totalWanted().takeIf { it > 0 } ?: savedBytes
+        val finished = update(id) {
+            it.copy(
+                name = it.name.ifBlank { fallbackName },
+                status = Status.DONE,
+                uri = uri.toString(),
+                speed = 0L,
+                peers = 0,
+                error = null,
+                total = wanted,
+                done = wanted,
+                mime = mimeFromName(Format.sanitizeFileName(files[0].name)),
+            )
+        } ?: job
+        runCatching { DownloadService.notifyDone(app, finished.name, uri) }
     }
 
     private fun describe(t: Throwable): String = when (t) {
@@ -378,6 +500,7 @@ class DownloadEngine(context: Context) {
         is SocketTimeoutException -> "The server took too long to respond."
         is SSLException -> "The secure connection failed."
         is HttpException -> "The server returned HTTP ${t.code}."
+        is IllegalArgumentException -> TORRENT_FAILED
         is IOException -> t.message?.takeIf { it.isNotBlank() && it.length < 120 } ?: "Network error. Try again."
         else -> "Download failed. Try again."
     }
@@ -387,5 +510,6 @@ class DownloadEngine(context: Context) {
         private const val MIN_SEGMENTED = 1024L * 1024L
         private const val MIN_SEGMENT = 256L * 1024L
         private const val USER_AGENT = "SaralDownloadManager/1.0 (Android)"
+        private const val TORRENT_FAILED = "This magnet link couldn't be downloaded. Try again."
     }
 }

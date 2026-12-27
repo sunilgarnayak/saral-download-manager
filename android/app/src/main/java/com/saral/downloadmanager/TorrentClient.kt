@@ -87,6 +87,13 @@ class TorrentClient {
         return runCatching { handle.status() }.getOrNull()
     }
 
+    /** Stops the session unless another torrent is live right now (checked under the lock, so a new add wins). */
+    @Synchronized
+    fun stopIfUnused(isLive: () -> Boolean) {
+        if (isLive()) return
+        stop()
+    }
+
     /** Ends the session and drops every handle; the next add() starts a fresh one. */
     @Synchronized
     fun stop() {
