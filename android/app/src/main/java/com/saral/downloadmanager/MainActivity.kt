@@ -236,6 +236,7 @@ class MainActivity : AppCompatActivity() {
     /** Adds a magnet job and says what happened; false when the link was rejected. */
     private fun addMagnet(magnet: String): Boolean {
         val id = engine.addMagnet(magnet) ?: return false
+        errorView?.visibility = View.GONE
         requestNotificationPermission()
         val msg = if (engine.find(id)?.status == Status.DONE) R.string.magnet_exists else R.string.magnet_added
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()

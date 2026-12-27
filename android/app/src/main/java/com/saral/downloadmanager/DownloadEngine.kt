@@ -2,6 +2,7 @@ package com.saral.downloadmanager
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import android.net.Uri
 import android.os.Environment
 import android.os.SystemClock
@@ -122,6 +123,8 @@ class DownloadEngine(context: Context) {
     fun pause(id: String) {
         update(id) { if (it.isActive) it.copy(status = Status.PAUSED, speed = 0L, peers = 0) else it }
         synchronized(lock) { handles[id]?.cancel() }
+        // A live libtorrent handle keeps downloading unless paused; pauseIf skips when the job was resumed meanwhile.
+        if (find(id)?.kind == JobKind.TORRENT) scope.launch(Dispatchers.IO) { torrents.pauseIf(id) { find(id)?.status == Status.PAUSED } }
         syncService()
     }
 
@@ -131,8 +134,10 @@ class DownloadEngine(context: Context) {
         _jobs.update { list -> list.filterNot { it.id == id } }
         persist()
         if (job.kind == JobKind.TORRENT) {
-            torrents.remove(id)
-            scope.launch(Dispatchers.IO) { torrentsDir.resolve(id).deleteRecursively() }
+            scope.launch(Dispatchers.IO) {
+                torrents.remove(id)
+                torrentsDir.resolve(id).deleteRecursively()
+            }
         } else if (job.status != Status.DONE) {
             // A finished download stays in Downloads/Saral; removing the row only forgets it.
             partialsDir.resolve("$id.part").delete()
@@ -390,6 +395,20 @@ class DownloadEngine(context: Context) {
     }
 
     private fun saveToDownloads(displayName: String, relativePath: String, mime: String, open: () -> InputStream): Uri {
+        var tries = 0
+        while (true) {
+            try {
+                return saveOnce(displayName, relativePath, mime, open)
+            } catch (e: SQLiteConstraintException) {
+                // A row left behind for a file deleted outside MediaStore still holds the target path
+                // ("UNIQUE constraint failed: files._data"); the failed attempt's file is already on
+                // disk, so the next try gets the next free name.
+                if (++tries >= SAVE_ATTEMPTS) throw e
+            }
+        }
+    }
+
+    private fun saveOnce(displayName: String, relativePath: String, mime: String, open: () -> InputStream): Uri {
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
@@ -454,29 +473,36 @@ class DownloadEngine(context: Context) {
 
     /** Stops seeding, copies every finished file into Downloads/Saral (keeping the torrent's folders) and marks DONE. */
     private suspend fun finishTorrent(id: String, fallbackName: String, dir: File, st: TorrentStatus) = withContext(Dispatchers.IO) {
+        if (find(id) == null) return@withContext
         torrents.remove(id)
-        val job = find(id) ?: return@withContext
         val files = dir.walkTopDown().filter { it.isFile }.sortedBy { it.path }.toList()
         if (files.isEmpty()) throw IOException(TORRENT_FAILED)
         val multi = !(files.size == 1 && files[0].parentFile == dir)
-        val top = Format.sanitizeFileName(files[0].relativeTo(dir).invariantSeparatorsPath.substringBefore('/'))
-        var firstUri: Uri? = null
+        val saved = mutableListOf<Uri>()
         var savedBytes = 0L
-        for (f in files) {
-            val rel = f.relativeTo(dir).invariantSeparatorsPath
-            val relativePath = if (!multi) {
-                "${Environment.DIRECTORY_DOWNLOADS}/Saral"
-            } else {
-                val subDir = rel.substringAfter('/', "").substringBeforeLast('/', "")
-                val cleanSub = subDir.split('/').filter { it.isNotEmpty() }.joinToString("/") { Format.sanitizeFileName(it) }
-                listOf(Environment.DIRECTORY_DOWNLOADS, "Saral", top, cleanSub).filter { it.isNotEmpty() }.joinToString("/")
+        try {
+            for (f in files) {
+                // remove() cancels this coroutine; it has no suspension point, so check at each file.
+                if (!coroutineContext.isActive || find(id) == null) throw CancellationException("job removed")
+                val rel = f.relativeTo(dir).invariantSeparatorsPath
+                val relativePath = if (!multi) {
+                    "${Environment.DIRECTORY_DOWNLOADS}/Saral"
+                } else {
+                    val top = Format.sanitizeFileName(rel.substringBefore('/'))
+                    val subDir = rel.substringAfter('/', "").substringBeforeLast('/', "")
+                    val cleanSub = subDir.split('/').filter { it.isNotEmpty() }.joinToString("/") { Format.sanitizeFileName(it) }
+                    listOf(Environment.DIRECTORY_DOWNLOADS, "Saral", top, cleanSub).filter { it.isNotEmpty() }.joinToString("/")
+                }
+                val displayName = Format.sanitizeFileName(f.name)
+                saved += saveToDownloads(displayName, relativePath, mimeFromName(displayName)) { FileInputStream(f) }
+                savedBytes += f.length()
             }
-            val displayName = Format.sanitizeFileName(f.name)
-            val uri = saveToDownloads(displayName, relativePath, mimeFromName(displayName)) { FileInputStream(f) }
-            if (firstUri == null) firstUri = uri
-            savedBytes += f.length()
+        } catch (t: Throwable) {
+            // The job was removed or a file failed: take back what this run already put in Downloads.
+            saved.forEach { runCatching { resolver.delete(it, null, null) } }
+            throw t
         }
-        val uri = firstUri ?: throw IOException(TORRENT_FAILED)
+        val uri = saved.firstOrNull() ?: throw IOException(TORRENT_FAILED)
         dir.deleteRecursively()
         val wanted = st.totalWanted().takeIf { it > 0 } ?: savedBytes
         val finished = update(id) {
@@ -491,7 +517,7 @@ class DownloadEngine(context: Context) {
                 done = wanted,
                 mime = mimeFromName(Format.sanitizeFileName(files[0].name)),
             )
-        } ?: job
+        } ?: return@withContext
         runCatching { DownloadService.notifyDone(app, finished.name, uri) }
     }
 
@@ -511,5 +537,6 @@ class DownloadEngine(context: Context) {
         private const val MIN_SEGMENT = 256L * 1024L
         private const val USER_AGENT = "SaralDownloadManager/1.0 (Android)"
         private const val TORRENT_FAILED = "This magnet link couldn't be downloaded. Try again."
+        private const val SAVE_ATTEMPTS = 8
     }
 }

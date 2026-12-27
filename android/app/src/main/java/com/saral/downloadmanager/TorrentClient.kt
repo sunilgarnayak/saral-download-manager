@@ -1,64 +1,42 @@
 package com.saral.downloadmanager
 
 import org.libtorrent4j.AddTorrentParams
-import org.libtorrent4j.AlertListener
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentStatus
-import org.libtorrent4j.alerts.AddTorrentAlert
-import org.libtorrent4j.alerts.Alert
-import org.libtorrent4j.alerts.AlertType
+import org.libtorrent4j.swig.settings_pack
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Thin wrapper around one libtorrent session; owns handles only, job state lives in DownloadEngine.
- * Blocking calls (start/add/stop) run on the caller's IO thread. The alert listener runs on
- * libtorrent's thread and only touches the concurrent maps, so stop() can join it safely.
+ * Every native call runs on the caller's IO thread under this object's lock.
  */
 class TorrentClient {
     private var session: SessionManager? = null
-    @Volatile private var running = false
-    private val handles = ConcurrentHashMap<String, TorrentHandle>()
-    private val pending = ConcurrentHashMap<String, String>() // handle hash hex -> job id, until ADD_TORRENT
+    private val handles = HashMap<String, TorrentHandle>()
 
-    private val listener = object : AlertListener {
-        override fun types(): IntArray = intArrayOf(AlertType.ADD_TORRENT.swig())
-
-        override fun alert(alert: Alert<*>) {
-            runCatching {
-                val added = alert as? AddTorrentAlert ?: return
-                val jobId = pending.remove(added.handle().infoHash().toHex()) ?: return
-                if (running) handles.putIfAbsent(jobId, added.handle())
-            }
-        }
-    }
-
-    /** Adds the magnet to the session; false when libtorrent cannot parse it. */
+    /** Adds the magnet to the session; false when libtorrent cannot parse or register it. */
     @Synchronized
     fun add(jobId: String, magnet: String, saveDir: File): Boolean {
         if (handles[jobId]?.isValid() == true) return true
         val hash = runCatching { AddTorrentParams.parseMagnetUri(magnet).infoHashes.best }.getOrNull() ?: return false
         val mgr = session ?: runCatching {
             SessionManager().also {
-                it.addListener(listener)
-                it.start(SessionParams())
+                it.start(SessionParams().also { params ->
+                    // uTP stalls behind carrier and emulator NAT; TCP stays reliable for bulk downloads.
+                    params.settings.setBoolean(settings_pack.bool_types.enable_outgoing_utp.swigValue(), false)
+                    params.settings.setBoolean(settings_pack.bool_types.enable_incoming_utp.swigValue(), false)
+                })
             }
         }.getOrNull() ?: return false
         session = mgr
-        running = true
-        val key = hash.toHex()
-        pending[key] = jobId
-        val added = runCatching { mgr.download(magnet, saveDir, TorrentFlags.AUTO_MANAGED) }
-        if (added.isFailure) {
-            pending.remove(key)
-            return false
-        }
-        // Usually the handle only exists after the ADD_TORRENT alert; attach now if it is already there.
-        val handle = runCatching { mgr.find(hash) }.getOrNull()
-        if (handle != null && pending.remove(key) != null) handles.putIfAbsent(jobId, handle)
+        if (runCatching { mgr.download(magnet, saveDir, TorrentFlags.AUTO_MANAGED) }.isFailure) return false
+        // find() returns an owned handle; alert handles are borrowed and dangle once the alert is gone.
+        // The session registers the torrent synchronously, so the handle is available right away.
+        val handle = runCatching { mgr.find(hash) }.getOrNull() ?: return false
+        handles[jobId] = handle
         return true
     }
 
@@ -69,8 +47,10 @@ class TorrentClient {
         return runCatching { handle.resume() }.isSuccess
     }
 
+    /** Pauses a live handle only while the caller still wants it paused (checked under the lock, so a resume wins). */
     @Synchronized
-    fun pause(jobId: String) {
+    fun pauseIf(jobId: String, shouldPause: () -> Boolean) {
+        if (!shouldPause()) return
         val handle = handles[jobId]?.takeIf { it.isValid() } ?: return
         runCatching { handle.pause() }
     }
@@ -78,7 +58,6 @@ class TorrentClient {
     @Synchronized
     fun remove(jobId: String) {
         handles.remove(jobId)?.let { h -> runCatching { if (h.isValid()) session?.remove(h) } }
-        pending.entries.removeIf { it.value == jobId }
     }
 
     @Synchronized
@@ -97,12 +76,9 @@ class TorrentClient {
     /** Ends the session and drops every handle; the next add() starts a fresh one. */
     @Synchronized
     fun stop() {
-        running = false
         val mgr = session ?: return
         session = null
-        runCatching { mgr.removeListener(listener) }
         runCatching { mgr.stop() }
         handles.clear()
-        pending.clear()
     }
 }
