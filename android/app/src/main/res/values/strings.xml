@@ -17,11 +17,14 @@
     <string name="stat_received_none">Nothing received yet</string>
     <string name="stat_received_across">across %1$d downloads</string>
 
-    <string name="url_hint">Paste a link…</string>
+    <string name="url_hint">https://… or magnet:?…</string>
     <string name="action_download">Download</string>
     <string name="action_paste_link">Paste link from clipboard</string>
-    <string name="error_invalid_url">Enter a valid http:// or https:// link.</string>
+    <string name="error_invalid_url">Enter a valid http://, https:// or magnet:? link.</string>
     <string name="clipboard_empty">No link on the clipboard.</string>
+    <string name="magnet_added">Magnet added to downloads</string>
+    <string name="magnet_exists">Already in your downloads</string>
+    <string name="magnet_failed">That magnet link can\'t be opened.</string>
     <string name="add_hint">Finished files are saved to Downloads/Saral. You can also share a link to Saral Download from any app.</string>
     <string name="fab_add">New download</string>
 
@@ -39,6 +42,11 @@
 
     <string name="status_waiting">Waiting…</string>
     <string name="status_starting">Starting…</string>
+    <string name="status_finding_peers">Looking for peers…</string>
+    <plurals name="meta_peers">
+        <item quantity="one">%1$d\u00A0peer</item>
+        <item quantity="other">%1$d\u00A0peers</item>
+    </plurals>
     <string name="status_downloaded">Downloaded %1$s</string>
     <string name="eta_left">%1$s left</string>
     <string name="meta_of">%1$s of %2$s</string>

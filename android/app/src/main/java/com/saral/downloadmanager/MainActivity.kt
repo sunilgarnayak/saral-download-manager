@@ -181,14 +181,17 @@ class MainActivity : AppCompatActivity() {
             }
         }
         add.setOnClickListener {
-            val raw = edit.text?.toString().orEmpty().trim()
-            if (Format.normalizeUrl(raw) == null) {
+            val link = Format.normalizeLink(edit.text?.toString().orEmpty())
+            val isMagnet = link != null && link.startsWith("magnet:", ignoreCase = true)
+            if (link == null || (isMagnet && !addMagnet(link))) {
                 error.setText(R.string.error_invalid_url)
                 error.visibility = View.VISIBLE
                 return@setOnClickListener
             }
-            requestNotificationPermission()
-            engine.add(raw)
+            if (!isMagnet) {
+                requestNotificationPermission()
+                engine.add(link)
+            }
             edit.setText("")
         }
         host.findViewById<View?>(R.id.empty_cta)?.setOnClickListener { focusComposer() }
@@ -220,10 +223,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        val magnet = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString
+            ?.takeIf { it.startsWith("magnet:", ignoreCase = true) }
+        if (magnet != null) {
+            if (!addMagnet(magnet)) Toast.makeText(this, R.string.magnet_failed, Toast.LENGTH_SHORT).show()
+        } else if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             pendingUrl = Format.extractUrl(intent.getStringExtra(Intent.EXTRA_TEXT)) ?: return
             applyPending()
         }
+    }
+
+    /** Adds a magnet job and says what happened; false when the link was rejected. */
+    private fun addMagnet(magnet: String): Boolean {
+        val id = engine.addMagnet(magnet) ?: return false
+        requestNotificationPermission()
+        val msg = if (engine.find(id)?.status == Status.DONE) R.string.magnet_exists else R.string.magnet_added
+        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+        return true
     }
 
     private fun applyPending() {
