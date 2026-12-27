@@ -64,4 +64,6 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
+    // Real org.json for JVM unit tests: android.jar's copy is a stub that throws.
+    testImplementation("org.json:json:20240303")
 }

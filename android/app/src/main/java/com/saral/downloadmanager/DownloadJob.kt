@@ -5,6 +5,8 @@ import org.json.JSONObject
 
 enum class Status { QUEUED, DOWNLOADING, PAUSED, DONE, FAILED }
 
+enum class JobKind { HTTP, TORRENT }
+
 data class Segment(val start: Long, val end: Long, val done: Long = 0L) {
     val length: Long get() = end - start + 1
 }
@@ -23,6 +25,9 @@ data class DownloadJob(
     val etag: String? = null,
     val mime: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    val kind: JobKind = JobKind.HTTP,
+    val infoHash: String? = null,
+    val peers: Int = 0, // live only, not persisted
 ) {
     val percent: Int get() = Format.percent(done, total)
     val isActive: Boolean get() = status == Status.QUEUED || status == Status.DOWNLOADING
@@ -39,6 +44,8 @@ data class DownloadJob(
         put("etag", etag ?: JSONObject.NULL)
         put("mime", mime ?: JSONObject.NULL)
         put("createdAt", createdAt)
+        put("kind", kind.name)
+        put("infoHash", infoHash ?: JSONObject.NULL)
         put("segments", JSONArray().apply {
             segments.forEach { s -> put(JSONArray().put(s.start).put(s.end).put(s.done)) }
         })
@@ -71,6 +78,8 @@ data class DownloadJob(
                 etag = o.optText("etag"),
                 mime = o.optText("mime"),
                 createdAt = o.optLong("createdAt", System.currentTimeMillis()),
+                kind = runCatching { JobKind.valueOf(o.optString("kind", "HTTP")) }.getOrDefault(JobKind.HTTP),
+                infoHash = o.optText("infoHash"),
             )
         }
     }
