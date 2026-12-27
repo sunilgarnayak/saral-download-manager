@@ -20,8 +20,8 @@ android {
         applicationId = "com.saral.downloadmanager"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     signingConfigs {
@@ -55,7 +55,13 @@ kotlin {
     }
 }
 
+val libtorrent4j = "2.1.0-39"
+
 dependencies {
+    implementation("org.libtorrent4j:libtorrent4j:$libtorrent4j")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:$libtorrent4j")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm:$libtorrent4j")
+    debugImplementation("org.libtorrent4j:libtorrent4j-android-x86_64:$libtorrent4j")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("com.google.android.material:material:1.13.0")
