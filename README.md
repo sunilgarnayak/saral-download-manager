@@ -170,10 +170,20 @@ A native Kotlin app lives in `android/` (`com.saral.downloadmanager`, Android 10
 light/dark, phones / tablets / foldables). It mirrors the desktop app's "warm precision" UI: Inter +
 Plus Jakarta Sans, azure accent, bento overview, inline composer card and segmented progress job cards
 (see [android/FONT-LICENSES.md](android/FONT-LICENSES.md) and the emulator captures in
-[docs/screenshots/android](docs/screenshots/android)). v1: HTTP(S) downloads by URL with up to 4
+[docs/screenshots/android](docs/screenshots/android)). HTTP(S) downloads by URL with up to 4
 parallel range segments and resume, foreground-service progress notifications,
 pause/resume/retry/remove, files saved to `Downloads/Saral` via MediaStore. No account, no ads, no
-analytics. BitTorrent and YouTube capture are desktop-only (not included on Android).
+analytics.
+
+Since v1.1.0 the app also handles **BitTorrent magnet links**: tapping a `magnet:` link in Chrome
+(Android shows the link chooser, pick Saral once) or pasting it into the composer starts a real
+BitTorrent download with libtorrent4j (v1/v2 info hashes, hex or base32, TCP). The row shows peers
+and speed; a finished torrent lands in `Downloads/Saral` (single file) or
+`Downloads/Saral/<torrent name>/…` (multi-file). Pause/resume, force-stop resume, remove and
+duplicate handling work the same as for web downloads; torrent downloads need a tracker or peer
+reachable from the phone. Captures: `magnet-downloading*.png`, `magnet-paused*.png`,
+`magnet-done-*.png` in [docs/screenshots/android](docs/screenshots/android). YouTube capture stays
+desktop-only (Play policy).
 
 ```powershell
 $env:JAVA_HOME = "C:\Program Files\Eclipse Adoptium\jdk-21.0.13.10002-hotspot"   # any JDK 17+
@@ -190,8 +200,9 @@ listing assets, testing): [docs/GOOGLE_PLAY.md](docs/GOOGLE_PLAY.md) and
 ## License
 
 [MIT](LICENSE). Third-party components keep their own licenses: Electron (MIT), WebTorrent (MIT),
-Inter + Plus Jakarta Sans (OFL), Phosphor Icons (MIT), rcedit (MIT), and the static FFmpeg build
-downloaded by the build script (GPL, not stored in the repository).
+Inter + Plus Jakarta Sans (OFL), Phosphor Icons (MIT), rcedit (MIT), libtorrent4j (MIT) with
+libtorrent (BSD-3-Clause) on Android, and the static FFmpeg build downloaded by the build script
+(GPL, not stored in the repository).
 
 ## Code signing (open-source, free via SignPath Foundation)
 
