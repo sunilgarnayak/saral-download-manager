@@ -65,5 +65,6 @@
     <color name="pack_audio">#7C3AED</color>
     <color name="pack_images">#059669</color>
     <color name="pack_archives">#D97706</color>
+    <color name="pack_torrents">#1E3A8A</color>
     <color name="pack_apps">#475569</color>
 </resources>

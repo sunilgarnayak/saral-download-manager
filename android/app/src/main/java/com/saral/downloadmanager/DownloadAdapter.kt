@@ -72,7 +72,7 @@ class DownloadAdapter(
             val ctx = itemView.context
             name.text = job.name
 
-            val pack = packFor(job.name, job.mime)
+            val pack = if (job.kind == JobKind.TORRENT) TORRENT else packFor(job.name, job.mime)
             badge.setImageResource(pack.glyph)
             badge.backgroundTintList = ColorStateList.valueOf(color(ctx, pack.tile))
 
@@ -155,6 +155,10 @@ class DownloadAdapter(
             }
         }
         val total = job.total
+        val torrent = job.kind == JobKind.TORRENT
+        fun peers() {
+            if (job.peers > 0) item(ctx.resources.getQuantityString(R.plurals.meta_peers, job.peers, job.peers))
+        }
         when (job.status) {
             Status.QUEUED -> {
                 item(ctx.getString(R.string.status_waiting))
@@ -166,7 +170,10 @@ class DownloadAdapter(
                 val speed = Format.speed(job.speed)
                 if (speed.isEmpty()) item(ctx.getString(R.string.status_starting)) else item(speed, strong = true)
                 Format.eta(total - job.done, job.speed).takeIf { it.isNotEmpty() }?.let { item(ctx.getString(R.string.eta_left, it)) }
-                if (job.segments.size > 1) item(ctx.getString(R.string.meta_connections, job.segments.size))
+                if (torrent) peers() else if (job.segments.size > 1) item(ctx.getString(R.string.meta_connections, job.segments.size))
+            } else if (torrent) {
+                item(ctx.getString(R.string.status_finding_peers))
+                peers()
             } else {
                 item(ctx.getString(R.string.status_downloaded, Format.bytes(job.done)))
                 val speed = Format.speed(job.speed)
@@ -180,6 +187,7 @@ class DownloadAdapter(
                     item(ctx.getString(R.string.status_downloaded, Format.bytes(job.done)))
                 }
                 item(ctx.getString(R.string.pill_paused))
+                if (torrent) peers()
             }
             Status.DONE -> {
                 item(Format.bytes(total.coerceAtLeast(job.done)), strong = true)
@@ -199,6 +207,7 @@ class DownloadAdapter(
         private val AUDIO = Pack(R.color.pack_audio, R.drawable.ic_pack_audio)
         private val IMAGES = Pack(R.color.pack_images, R.drawable.ic_pack_images)
         private val ARCHIVES = Pack(R.color.pack_archives, R.drawable.ic_pack_archives)
+        private val TORRENT = Pack(R.color.pack_torrents, R.drawable.ic_pack_torrents)
         private val APPS = Pack(R.color.pack_apps, R.drawable.ic_pack_installers)
 
         private val EXT_VIDEO = setOf("mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg", "mts", "m2ts", "3gp", "ogv")

@@ -60,5 +60,6 @@
     <color name="pack_images">#10A774</color>
     <!-- Darker than the desktop token (#E08A17) so the white glyph keeps 3:1 on the tile. -->
     <color name="pack_archives">#D47C12</color>
+    <color name="pack_torrents">#3550B0</color>
     <color name="pack_apps">#5B6B82</color>
 </resources>
