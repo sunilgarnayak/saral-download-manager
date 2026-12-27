@@ -1,6 +1,7 @@
 package com.saral.downloadmanager
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -90,5 +91,58 @@ class FormatTest {
         assertEquals("plain.txt", Format.fileNameFrom("https://example.com/x", "attachment; filename=plain.txt"))
         assertEquals("näme.txt", Format.fileNameFrom("https://example.com/x", "attachment; filename*=UTF-8''n%C3%A4me.txt"))
         assertEquals("fallback.zip", Format.fileNameFrom("https://example.com/fallback.zip", "inline"))
+    }
+
+    @Test
+    fun magnetHexAndBase32Normalize() {
+        val hex = "magnet:?xt=urn:btih:ABCDEF0123456789ABCDEF0123456789ABCDEF01&dn=Sample%20File"
+        assertEquals(hex, Format.normalizeMagnet("  $hex "))
+        assertEquals("abcdef0123456789abcdef0123456789abcdef01", Format.magnetInfoHash(hex))
+        assertEquals("Sample File", Format.magnetName(hex))
+        val b32 = "magnet:?xt=urn:btih:GAYTEMZUGU3DOOBZMFRGGZDFMZTWQ2LK"
+        assertEquals("303132333435363738396162636465666768696a", Format.magnetInfoHash(b32))
+        assertEquals("magnet:?xt=urn:btih:GAYTEMZUGU3DOOBZMFRGGZDFMZTWQ2LK", Format.normalizeMagnet(b32))
+    }
+
+    @Test
+    fun magnetV2AndEncodedXt() {
+        val v2 = "magnet:?xt=urn%3Abtmh%3A1220" + "ab".repeat(32)
+        // libtorrent keys a torrent on the v2 hash truncated to 20 bytes when it has one.
+        assertEquals("ab".repeat(20), Format.magnetInfoHash(v2))
+        assertNotNull(Format.normalizeMagnet(v2))
+    }
+
+    @Test
+    fun hybridMagnetUsesV2IdentityLikeLibtorrent() {
+        val hybrid = "magnet:?xt=urn:btih:" + "11".repeat(20) + "&xt=urn:btmh:1220" + "ab".repeat(32)
+        assertEquals("ab".repeat(20), Format.magnetInfoHash(hybrid))
+    }
+
+    @Test
+    fun magnetRejectsBadInput() {
+        assertNull(Format.normalizeMagnet("magnet:?dn=onlyname"))
+        assertNull(Format.normalizeMagnet("magnet:?xt=urn:btih:12345"))
+        assertNull(Format.normalizeMagnet("http://example.com/a.torrent"))
+        assertNull(Format.normalizeMagnet("magnet:?xt=urn:btih:" + "g".repeat(40)))
+        assertNull(Format.normalizeMagnet("magnet:?xt=urn:btih:" + "a".repeat(40) + "extra"))
+    }
+
+    @Test
+    fun extractUrlPrefersFirstLink() {
+        val hash = "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
+        assertEquals(
+            "magnet:?xt=urn:btih:$hash",
+            Format.extractUrl("Get it: magnet:?xt=urn:btih:$hash (via https://example.com/x)."),
+        )
+        assertEquals("https://example.com/x", Format.extractUrl("see https://example.com/x."))
+        assertNull(Format.extractUrl("no links here"))
+    }
+
+    @Test
+    fun normalizeLinkAcceptsHttpAndMagnet() {
+        assertEquals("https://example.com/a", Format.normalizeLink("example.com/a"))
+        val magnet = "magnet:?xt=urn:btih:" + "a".repeat(40)
+        assertEquals(magnet, Format.normalizeLink(magnet))
+        assertNull(Format.normalizeLink("magnet:?xt=urn:btih:short"))
     }
 }

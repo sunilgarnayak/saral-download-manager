@@ -6,7 +6,10 @@ import java.util.Locale
 /** Pure parsing and formatting helpers (JVM-tested in app/src/test). */
 object Format {
     private val UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
-    private val URL_RE = Regex("https?://\\S+")
+    private val LINK_RE = Regex("magnet:\\?[^\\s\"'<>]+|https?://\\S+", RegexOption.IGNORE_CASE)
+    private val BTIH_HEX = Regex("^urn:btih:([0-9a-fA-F]{40})$", RegexOption.IGNORE_CASE)
+    private val BTIH_B32 = Regex("^urn:btih:([a-zA-Z2-7]{32})$", RegexOption.IGNORE_CASE)
+    private val BTMH_V2 = Regex("^urn:btmh:1220([0-9a-fA-F]{64})$", RegexOption.IGNORE_CASE)
     private val SCHEME_RE = Regex("^[a-zA-Z][a-zA-Z0-9+.\\-]*:")
     private val BAD_NAME_CHARS = Regex("[\\u0000-\\u001F\\u007F\"*?<>|:]")
     private val DISPOSITION_STAR = Regex("filename\\*\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE)
@@ -56,9 +59,77 @@ object Format {
         return s
     }
 
+    /** Trimmed magnet URI when it carries a usable v1 (btih, hex or base32) or v2 (btmh) info hash. */
+    fun normalizeMagnet(raw: String): String? {
+        val s = raw.trim()
+        if (!s.startsWith("magnet:?", ignoreCase = true)) return null
+        return if (magnetParams(s, "xt").any { hashFromXt(it) != null }) s else null
+    }
+
+    /**
+     * Dedupe identity matching libtorrent's `info_hash_t::get_best()`: the v2 hash truncated to
+     * 20 bytes (40 hex) when the magnet carries one, else the v1 hash.
+     */
+    fun magnetInfoHash(magnet: String): String? {
+        val hashes = magnetParams(magnet, "xt").mapNotNull { hashFromXt(it) }
+        return hashes.firstOrNull { it.length == 64 }?.take(40) ?: hashes.firstOrNull()
+    }
+
+    fun magnetName(magnet: String): String? = magnetParams(magnet, "dn")
+        .firstOrNull { it.isNotBlank() }
+        ?.let { sanitizeFileName(it.trim()) }
+
+    /** A download link: a magnet URI or an http(s) URL (with https assumed for bare hosts). */
+    fun normalizeLink(raw: String): String? = normalizeMagnet(raw) ?: normalizeUrl(raw)
+
     fun extractUrl(text: String?): String? {
-        val found = text?.let { URL_RE.find(it)?.value } ?: return null
+        val found = text?.let { LINK_RE.find(it)?.value } ?: return null
         return found.trimEnd('.', ',', ')', ']', '"', '\'', ';')
+    }
+
+    private fun magnetParams(magnet: String, key: String): List<String> {
+        val s = magnet.trim()
+        if (!s.startsWith("magnet:?", ignoreCase = true)) return emptyList()
+        return s.substringAfter('?').split('&').mapNotNull { pair ->
+            val eq = pair.indexOf('=')
+            if (eq <= 0 || !decode(pair.substring(0, eq)).equals(key, ignoreCase = true)) return@mapNotNull null
+            decode(pair.substring(eq + 1))
+        }
+    }
+
+    private fun decode(s: String): String = try {
+        URLDecoder.decode(s, "UTF-8")
+    } catch (_: Exception) {
+        s
+    }
+
+    private fun hashFromXt(xt: String): String? = when {
+        BTIH_HEX.matches(xt) -> BTIH_HEX.find(xt)!!.groupValues[1].lowercase(Locale.US)
+        BTIH_B32.matches(xt) -> base32Hex(BTIH_B32.find(xt)!!.groupValues[1])
+        BTMH_V2.matches(xt) -> BTMH_V2.find(xt)!!.groupValues[1].lowercase(Locale.US)
+        else -> null
+    }
+
+    /** RFC 4648 base32 (no padding) → lowercase hex; 32 chars decode to the 20-byte v1 hash. */
+    private fun base32Hex(s: String): String {
+        var buffer = 0L
+        var bits = 0
+        val out = StringBuilder(40)
+        for (c in s.uppercase(Locale.US)) {
+            val v = when (c) {
+                in 'A'..'Z' -> c - 'A'
+                in '2'..'7' -> c - '2' + 26
+                else -> return ""
+            }
+            buffer = (buffer shl 5) or v.toLong()
+            bits += 5
+            if (bits >= 8) {
+                bits -= 8
+                out.append(String.format(Locale.US, "%02x", (buffer shr bits) and 0xFF))
+                buffer = buffer and ((1L shl bits) - 1)
+            }
+        }
+        return out.toString()
     }
 
     fun sanitizeFileName(name: String): String {
